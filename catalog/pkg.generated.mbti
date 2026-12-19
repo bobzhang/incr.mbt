@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "bobzhang/incr/catalog"
 
 import {
@@ -85,9 +85,7 @@ pub fn[T : Eq] Tree::to_array(Self[T], reverse? : Bool) -> Array[T]
 pub fn[T : Eq] Tree::to_list(Self[T]) -> List[T]
 pub fn[T : @debug.Debug] Tree::to_repr(Self[T]) -> @debug.Repr
 
-pub struct Trie[T] {
-  // private fields
-}
+type Trie[T]
 pub fn[T : Hash + Eq] Trie::add(Self[T], T) -> Self[T]
 pub fn[T] Trie::art(@incr.Art[Self[T]]) -> Self[T]
 pub fn[T : Hash + Eq] Trie::contains(Self[T], T) -> Bool

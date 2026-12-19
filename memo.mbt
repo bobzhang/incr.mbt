@@ -7,11 +7,11 @@ priv struct Entry[A, T] {
 ///|
 /// A typed memoized function. The table itself identifies the program point.
 /// Captured non-incremental state must stay fixed for the lifetime of the table.
-pub struct Memo[A, T] {
-  priv engine : Engine
-  priv mut body : ((A) -> T)?
-  priv mut named : Map[(Array[Name], Name), Entry[A, T]]
-  priv mut structural : Map[(Array[Name], A), Art[T]]
+struct Memo[A, T] {
+  engine : Engine
+  mut body : ((A) -> T)?
+  mut named : Map[(Array[Name], Name), Entry[A, T]]
+  mut structural : Map[(Array[Name], A), Art[T]]
 }
 
 ///|

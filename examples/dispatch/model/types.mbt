@@ -63,17 +63,17 @@ pub struct Report {
 }
 
 ///|
-pub struct Session {
-  priv engine : @incr.Engine
-  priv depots : Array[@incr.Art[Depot]]
-  priv traffic : Array[@incr.Art[Int32]]
-  priv fuel : @incr.Art[Int32]
-  priv bridge : @incr.Art[Bool]
-  priv region : @incr.Art[Int32]
-  priv routes : Array[@incr.Art[Plan]]
-  priv summary : @incr.Art[Array[Quote]]
-  priv trace : Array[String]
-  priv shipments : Array[Shipment]
+struct Session {
+  engine : @incr.Engine
+  depots : Array[@incr.Art[Depot]]
+  traffic : Array[@incr.Art[Int32]]
+  fuel : @incr.Art[Int32]
+  bridge : @incr.Art[Bool]
+  region : @incr.Art[Int32]
+  routes : Array[@incr.Art[Plan]]
+  summary : @incr.Art[Array[Quote]]
+  trace : Array[String]
+  shipments : Array[Shipment]
 }
 
 ///|

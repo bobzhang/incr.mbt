@@ -10,8 +10,8 @@ priv enum TrieNode[T] {
 ///|
 /// Persistent hash trie with named and articulated edit boundaries.
 /// Equal hashes use equality-checked buckets, so collisions cannot lose elements.
-pub struct Trie[T] {
-  priv root : TrieNode[T]
+struct Trie[T] {
+  root : TrieNode[T]
 }
 
 ///|
