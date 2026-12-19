@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "bobzhang/incr"
 
 import {
@@ -23,9 +23,7 @@ pub fn name_unit() -> Name
 // Errors
 
 // Types and methods
-pub struct Art[T] {
-  // private fields
-}
+type Art[T]
 pub fn[T] Art::equal(Self[T], Self[T]) -> Bool
 pub fn[T : Eq] Art::force(Self[T]) -> T
 pub fn[T : Eq] Art::force_cycle(Self[T], T?) -> T
@@ -40,16 +38,12 @@ pub impl[T] Eq for Art[T]
 pub impl[T] Hash for Art[T]
 pub impl[T] @debug.Debug for Art[T]
 
-pub struct Cells[T] {
-  // private fields
-}
+type Cells[T]
 pub fn[T] Cells::Cells(Engine) -> Self[T]
 pub fn[T : Eq] Cells::cell(Self[T], Name, T) -> Art[T]
 pub fn[T : Hash + Eq] Cells::intern(Self[T], T) -> Art[T]
 
-pub struct Engine {
-  // private fields
-}
+type Engine
 pub fn Engine::Engine(naive? : Bool) -> Self
 pub fn[T] Engine::cell(Self, T) -> Art[T]
 pub fn Engine::dispose(Self) -> Unit
@@ -59,9 +53,7 @@ pub fn Engine::snapshot(Self) -> Array[NodeInfo]
 pub fn Engine::stats(Self) -> Stats
 pub fn[T] Engine::thunk(Self, () -> T) -> Art[T]
 
-pub struct Memo[A, T] {
-  // private fields
-}
+type Memo[A, T]
 pub fn[A, T] Memo::Memo(Engine, (A) -> T) -> Self[A, T]
 pub fn[A : Hash + Eq, T : Eq] Memo::call(Self[A, T], A) -> T
 pub fn[A : Eq, T] Memo::named(Self[A, T], Name, A) -> Art[T]

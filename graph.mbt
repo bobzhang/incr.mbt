@@ -50,19 +50,19 @@ priv struct Edge {
 ///|
 /// An independent, synchronous incremental computation graph.
 /// Use one engine for all articulations in a computation.
-pub struct Engine {
-  priv mut disposed : Bool
-  priv releases : Array[() -> Unit]
-  priv naive : Bool
-  priv id : Int64
-  priv current : Ref[Node?]
-  priv path : Ref[Array[Name]]
-  priv nodes : Array[Node]
-  priv mut next_edge : Int64
-  priv mut evaluations : Int64
-  priv mut cache_hits : Int64
-  priv mut dirtyings : Int64
-  priv mut cleanings : Int64
+struct Engine {
+  mut disposed : Bool
+  releases : Array[() -> Unit]
+  naive : Bool
+  id : Int64
+  current : Ref[Node?]
+  path : Ref[Array[Name]]
+  nodes : Array[Node]
+  mut next_edge : Int64
+  mut evaluations : Int64
+  mut cache_hits : Int64
+  mut dirtyings : Int64
+  mut cleanings : Int64
 }
 
 ///|

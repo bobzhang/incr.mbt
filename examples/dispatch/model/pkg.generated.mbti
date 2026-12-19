@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "bobzhang/incr/examples/dispatch/model"
 
 import {
@@ -70,9 +70,7 @@ pub struct Report {
 }
 pub fn Report::to_json(Self) -> @json.Json
 
-pub struct Session {
-  // private fields
-}
+type Session
 pub fn Session::Session() -> Self
 pub fn Session::dispose(Self) -> Unit
 pub fn Session::read(Self) -> Report

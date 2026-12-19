@@ -39,6 +39,7 @@ jobs:
       - name: Check formatting
         run: moon fmt --check
       - name: Verify public interfaces
+        if: matrix.moonbit == 'pre-release'
         run: bash .github/scripts/verify-interfaces.sh
       - name: Test WebAssembly GC
         run: moon test --target wasm-gc

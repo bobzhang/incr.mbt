@@ -1,10 +1,10 @@
 ///|
 /// A typed family of named cells. Each family has its own name space.
 /// Keep this object alive and reuse it across edits.
-pub struct Cells[T] {
-  priv engine : Engine
-  priv mut named : Map[(Array[Name], Name), Art[T]]
-  priv mut interned : Map[(Array[Name], T), Art[T]]
+struct Cells[T] {
+  engine : Engine
+  mut named : Map[(Array[Name], Name), Art[T]]
+  mut interned : Map[(Array[Name], T), Art[T]]
 }
 
 ///|

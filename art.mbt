@@ -1,11 +1,11 @@
 ///|
 /// A typed articulation: an immutable value, mutable cell, or cached computation.
 /// Values and values captured by thunks must be treated as immutable snapshots.
-pub struct Art[T] {
-  priv engine : Engine
-  priv node : Node
-  priv mut value : T?
-  priv mut compute : (() -> T)?
+struct Art[T] {
+  engine : Engine
+  node : Node
+  mut value : T?
+  mut compute : (() -> T)?
 }
 
 ///|
