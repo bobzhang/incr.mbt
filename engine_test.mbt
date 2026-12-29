@@ -132,7 +132,8 @@ test "cycle fallback" {
 }
 
 ///|
-test "panic unexpected cycle" {
+#panic
+test "unexpected cycle" {
   let e = @incr.Engine()
   let link : Ref[@incr.Art[Int32]?] = Ref(None)
   let cycle = e.thunk(() => link.val.unwrap().force())
@@ -141,7 +142,8 @@ test "panic unexpected cycle" {
 }
 
 ///|
-test "panic set during computation" {
+#panic
+test "set during computation" {
   let e = @incr.Engine()
   let x = e.cell(0)
   ignore(
@@ -155,7 +157,8 @@ test "panic set during computation" {
 }
 
 ///|
-test "panic cross engine dependency" {
+#panic
+test "cross engine dependency" {
   let a = @incr.Engine()
   let b = @incr.Engine()
   let input = a.cell(42)
@@ -163,6 +166,7 @@ test "panic cross engine dependency" {
 }
 
 ///|
-test "panic immutable update" {
+#panic
+test "immutable update" {
   @incr.Engine().put(1).set(2)
 }

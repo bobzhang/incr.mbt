@@ -56,7 +56,8 @@ test "event counters stay nonnegative and saturate instead of wrapping" {
 }
 
 ///|
-test "panic exhausted dependency identity space fails before aliasing" {
+#panic
+test "exhausted dependency identity space fails before aliasing" {
   let e = Engine()
   let input = e.cell(1)
   let output = e.thunk(() => input.force())
