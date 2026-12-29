@@ -25,7 +25,7 @@ local invalidation, projection reads, and deferred work for hidden views; every
 result is checked against an independent full evaluator.
 
 ```sh
-python3 examples/dispatch/build.py
+moon run examples/dispatch/build.mbtx
 # Open _build/dispatch/index.html in your browser.
 ```
 
@@ -182,7 +182,7 @@ compilers introduce, because those are the same types.
 
 The [stress suite](stress/README.md) adds seeded differential checks against plain
 array oracles, reusable-name collection edits, lifecycle tests, and isolated
-growth/depth probes. Run `python3 stress/run.py --profile full --soak-seconds 300`
+growth/depth probes. Run `moon run stress/run.mbtx -- --profile full --soak-seconds 300`
 for a sustained native run with replay commands and memory measurements. The
 manual **Extended stress** GitHub workflow runs it on Linux and macOS.
 See the [recorded stress results](stress/RESULTS.md) and

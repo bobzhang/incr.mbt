@@ -1,0 +1,617 @@
+----
+import {
+  "moonbitlang/core/argparse",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/crypto/sha256",
+  "moonbitlang/core/encoding/hex",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/path",
+  "moonbitlang/core/string",
+}
+----
+
+///|
+/// Run replayable differential and lifecycle stress cases in isolated processes.
+let seeds : Array[Int64] = [
+  0L, 1L, 31L, 771L, 0xABCDEFL, 0xFFFFFFFFL, 0x9E3779B9L, 0xDEADBEEFL, 12345L, 314159L,
+  271828L, 104729L, 65537L, 0x80000000L, 42L, 20261015L,
+]
+
+///|
+async fn find_repo_root() -> String {
+  let mut dir = @path.Path(@fs.realpath("."))
+  while true {
+    if @fs.exists(dir.join(@path.Path("moon.mod")).to_string()) &&
+      @fs.exists(dir.join(@path.Path("cmd/stress/main.mbt")).to_string()) {
+      return dir.to_string()
+    }
+    let parent = dir.dirname()
+    if parent == dir {
+      fail("Could not locate repository root containing moon.mod")
+    }
+    dir = parent
+  }
+  ""
+}
+
+///|
+async fn command_output(
+  cmd : String,
+  args : Array[String],
+  cwd : String,
+) -> String {
+  let result = @process.run(cmd, args, cwd~, stdout=Collect, accepted_exit_code=code => {
+    code == 0
+  })
+  result.stdout_text().trim().to_owned()
+}
+
+///|
+fn json_int64(n : Int64) -> Json {
+  Json::number(n.to_double(), repr=n.to_string())
+}
+
+///|
+fn pad2(n : Int64) -> String {
+  if n < 10L {
+    "0" + n.to_string()
+  } else {
+    n.to_string()
+  }
+}
+
+///|
+fn pad4(n : Int64) -> String {
+  let s = n.to_string()
+  match s.length() {
+    1 => "000" + s
+    2 => "00" + s
+    3 => "0" + s
+    _ => s
+  }
+}
+
+///|
+/// Format Unix milliseconds as RFC-3339 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
+fn utc_timestamp(now_ms : UInt64) -> String {
+  let secs = (now_ms / 1000UL).reinterpret_as_int64()
+  let mut days = secs / 86400L
+  let mut rem = secs % 86400L
+  if rem < 0L {
+    rem += 86400L
+    days -= 1L
+  }
+  let hour = rem / 3600L
+  let minute = rem % 3600L / 60L
+  let second = rem % 60L
+  // Howard Hinnant's civil_from_days algorithm.
+  let z = days + 719468L
+  let era = (if z >= 0L { z } else { z - 146096L }) / 146097L
+  let doe = z - era * 146097L
+  let yoe = (doe - doe / 1460L + doe / 36524L - doe / 146096L) / 365L
+  let mut y = yoe + era * 400L
+  let doy = doe - (365L * yoe + yoe / 4L - yoe / 100L)
+  let mp = (5L * doy + 2L) / 153L
+  let d = doy - (153L * mp + 2L) / 5L + 1L
+  let m = mp + (if mp < 10L { 3L } else { -9L })
+  if m <= 2L {
+    y += 1L
+  }
+  pad4(y) +
+  "-" +
+  pad2(m) +
+  "-" +
+  pad2(d) +
+  "T" +
+  pad2(hour) +
+  ":" +
+  pad2(minute) +
+  ":" +
+  pad2(second) +
+  "Z"
+}
+
+///|
+fn format_fixed(value : Double, decimals : Int32) -> String {
+  let sign = if value < 0.0 { "-" } else { "" }
+  let abs_val = if value < 0.0 { -value } else { value }
+  let mut scale = 1L
+  for _ in 0..<decimals {
+    scale *= 10L
+  }
+  let scaled = (abs_val * scale.to_double() + 0.5).to_int64()
+  let whole = scaled / scale
+  if decimals <= 0 {
+    return sign + whole.to_string()
+  }
+  let frac = (scaled % scale).to_string()
+  let zeros = StringBuilder()
+  for _ in 0..<(decimals - frac.length()) {
+    zeros.write_char('0')
+  }
+  sign + whole.to_string() + "." + zeros.to_string() + frac
+}
+
+///|
+fn tail_string(s : String, max_len : Int32) -> String {
+  if s.length() <= max_len {
+    s
+  } else {
+    s[s.length() - max_len:].to_owned()
+  }
+}
+
+///|
+fn split_whitespace(s : StringView) -> Array[String] {
+  let tokens : Array[String] = []
+  let current = StringBuilder()
+  for c in s {
+    if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+      let tok = current.to_string()
+      if !tok.is_empty() {
+        tokens.push(tok)
+        current.reset()
+      }
+    } else {
+      current.write_char(c)
+    }
+  }
+  let last = current.to_string()
+  if !last.is_empty() {
+    tokens.push(last)
+  }
+  tokens
+}
+
+///|
+fn parse_rusage(text : String) -> (Double, Double, Int64) {
+  let mut user = 0.0
+  let mut sys = 0.0
+  let mut peak_rss = 0L
+  match @async.platform {
+    MacOS =>
+      for raw in text.split("\n") {
+        let line = raw.trim()
+        if line.is_empty() {
+          continue
+        }
+        let tokens = split_whitespace(line)
+        if tokens.length() >= 2 && tokens[0] == "user" {
+          user = @string.parse_double(tokens[1]) catch { _ => user }
+        } else if tokens.length() >= 2 && tokens[0] == "sys" {
+          sys = @string.parse_double(tokens[1]) catch { _ => sys }
+        } else if line.has_suffix("maximum resident set size") &&
+          tokens.length() >= 1 {
+          // macOS reports bytes directly.
+          peak_rss = @string.parse_int64(tokens[0]) catch { _ => peak_rss }
+        }
+      }
+    Linux => {
+      // GNU time format: "%U %S %M" (user_s, sys_s, max_rss_kib)
+      let mut last_non_empty = ""
+      for raw in text.split("\n") {
+        let line = raw.trim().to_owned()
+        if !line.is_empty() {
+          last_non_empty = line
+        }
+      }
+      let tokens = split_whitespace(last_non_empty)
+      if tokens.length() >= 3 {
+        user = @string.parse_double(tokens[0]) catch { _ => 0.0 }
+        sys = @string.parse_double(tokens[1]) catch { _ => 0.0 }
+        let kib = @string.parse_int64(tokens[2]) catch { _ => 0L }
+        peak_rss = kib * 1024L
+      }
+    }
+    _ => ()
+  }
+  (user, sys, peak_rss)
+}
+
+///|
+async fn read_text_lossy(path : String) -> String {
+  if !@fs.exists(path) {
+    return ""
+  }
+  @fs.read_text(path) catch {
+    _ => {
+      let bytes = @fs.read_binary(path)
+      let sb = StringBuilder()
+      for b in bytes {
+        let code = b.to_int()
+        if code < 128 {
+          sb.write_char(code.unsafe_to_char())
+        } else {
+          sb.write_char('\u{FFFD}')
+        }
+      }
+      sb.to_string()
+    }
+  }
+}
+
+///|
+async fn measure(
+  root : String,
+  binary : String,
+  mode : String,
+  seed : Int64,
+  steps : Int32,
+  timeout_secs : Int32,
+) -> (Bool, Double, Int64, Json) {
+  let tmp = @fs.tmpdir(prefix="incr-stress-")
+  defer @fs.remove(tmp, recursive=true)
+  let rusage_path = tmp + "/rusage.txt"
+  let stdout_path = tmp + "/stdout.txt"
+  let stderr_path = tmp + "/stderr.txt"
+  let time_args : Array[String] = match @async.platform {
+    MacOS =>
+      [
+        "-l",
+        "-p",
+        "-o",
+        rusage_path,
+        binary,
+        mode,
+        seed.to_string(),
+        steps.to_string(),
+      ]
+    Linux =>
+      [
+        "-o",
+        rusage_path,
+        "-f",
+        "%U %S %M",
+        binary,
+        mode,
+        seed.to_string(),
+        steps.to_string(),
+      ]
+    _ => fail("RSS collection supports only macOS/Linux")
+  }
+  let mut exit_code = -1
+  let mut timed_out = false
+  let start_ms = @async.now()
+  @async.with_task_group(group => {
+    let proc = @process.spawn(
+      group,
+      "/usr/bin/time",
+      time_args,
+      stdout=ToFile(stdout_path),
+      stderr=ToFile(stderr_path),
+      cwd=root,
+      cancel_handler=@process.hard_cancel(),
+      no_wait=true,
+    )
+    match @async.with_timeout_opt(timeout_secs * 1000, () => proc.wait()) {
+      Some(code) => exit_code = code
+      None => {
+        timed_out = true
+        // Terminate any child spawned by /usr/bin/time before killing /usr/bin/time.
+        ignore(
+          @process.run(
+            "pkill",
+            ["-KILL", "-P", proc.pid.to_string()],
+            stdout=Discard,
+            stderr=Discard,
+          ) catch {
+            _ => {
+              let _ = ()
+              @process.run("true", [])
+            }
+          },
+        )
+        proc.cancel()
+        exit_code = proc.wait() catch { _ => -9 }
+      }
+    }
+  })
+  let elapsed = (@async.now() - start_ms).to_double() / 1000.0
+  let stdout = read_text_lossy(stdout_path)
+  let stderr = read_text_lossy(stderr_path)
+  let rusage_text = read_text_lossy(rusage_path)
+  let (user_s, sys_s, peak_rss) = parse_rusage(rusage_text)
+  let prefix = "mode=" +
+    mode +
+    " seed=" +
+    seed.to_string() +
+    " steps=" +
+    steps.to_string() +
+    " checksum="
+  let trimmed = stdout.trim()
+  let valid_output = match trimmed.strip_prefix(prefix) {
+    Some(rest) =>
+      try {
+        let _ = @string.parse_int64(rest)
+        true
+      } catch {
+        _ => false
+      }
+    None => false
+  }
+  let passed = exit_code == 0 && valid_output && !timed_out
+  let replay = "moon run --release --target native cmd/stress -- " +
+    mode +
+    " " +
+    seed.to_string() +
+    " " +
+    steps.to_string()
+  let sample : Json = {
+    "mode": mode,
+    "seed": json_int64(seed),
+    "steps_or_depth_or_rounds": steps,
+    "wall_seconds": elapsed,
+    "user_seconds": user_s,
+    "system_seconds": sys_s,
+    "peak_rss_bytes": json_int64(peak_rss),
+    "exit_code": exit_code,
+    "timed_out": timed_out,
+    "passed": passed,
+    "stdout": tail_string(stdout, 8192),
+    "stderr": tail_string(stderr, 8192),
+    "replay": replay,
+  }
+  (passed, elapsed, peak_rss, sample)
+}
+
+///|
+fn build_cases(profile : String) -> Array[(String, Int64, Int32)] {
+  let list : Array[(String, Int64, Int32)] = []
+  if profile == "smoke" {
+    for i in 0..<2 {
+      let s = seeds[i]
+      for m in ["engine", "nominal", "collections"] {
+        list.push((m, s, if m == "collections" { 100 } else { 1000 }))
+      }
+    }
+    list.push(("lifecycle", 771L, 30))
+    list.push(("retained", 1L, 3))
+    list.push(("depth", 1L, 128))
+    list.push(("growing", 1L, 1000))
+    return list
+  }
+  for s in seeds {
+    list.push(("engine", s, 100000))
+  }
+  for s in seeds {
+    list.push(("nominal", s, 50000))
+  }
+  for i in 0..<8 {
+    list.push(("collections", seeds[i], 10000))
+  }
+  for n in [100, 1000, 20000] {
+    list.push(("lifecycle", 771L, n))
+  }
+  for n in [10, 100, 1000] {
+    list.push(("retained", 1L, n))
+  }
+  for n in [1000, 10000, 100000] {
+    list.push(("growing", 1L, n))
+  }
+  for n in [512, 2048, 8192] {
+    list.push(("depth", 1L, n))
+  }
+  list
+}
+
+///|
+async fn sha256_file(path : String) -> String {
+  @hex.encode(@sha256.sum256(@fs.read_binary(path)))
+}
+
+///|
+async fn collect_mbt_files(
+  root : String,
+  rel_dirs : Array[String],
+) -> Array[String] {
+  let rels : Array[String] = []
+  for dir in rel_dirs {
+    let full = if dir == "." { root } else { root + "/" + dir }
+    for entry in @fs.readdir(full, sort=true) {
+      if entry.has_suffix(".mbt") {
+        let rel = if dir == "." { entry } else { dir + "/" + entry }
+        rels.push(rel)
+      }
+    }
+  }
+  rels.sort()
+  rels
+}
+
+///|
+fn main {
+  let root = find_repo_root()
+  let default_output = root + "/_build/stress-results.json"
+  let cmd = @argparse.Command(
+    "stress/run.mbtx",
+    about="Run replayable differential and lifecycle stress cases in isolated processes.",
+    options=[
+      @argparse.OptionArg(
+        "profile",
+        long="profile",
+        about="Stress profile: smoke or full",
+        default_values=["full"],
+      ),
+      @argparse.OptionArg(
+        "soak-seconds",
+        long="soak-seconds",
+        about="Minimum run duration; repeat fresh-seeded cases until reached",
+        default_values=["0"],
+      ),
+      @argparse.OptionArg(
+        "timeout",
+        long="timeout",
+        about="Watchdog seconds per child",
+        default_values=["300"],
+      ),
+      @argparse.OptionArg(
+        "output",
+        long="output",
+        about="Output JSON report path",
+        default_values=[default_output],
+      ),
+    ],
+    flags=[
+      @argparse.FlagArg(
+        "skip-build",
+        long="skip-build",
+        about="Reuse existing stress binary without rebuilding",
+      ),
+    ],
+  )
+  let matches = match cmd.parse_outcome(argv=@env.args()[1:]) {
+    Parsed(m) => m
+    Help(text) => {
+      println(text.trim_end(chars="\n"))
+      return
+    }
+    Version(text) => {
+      println(text.trim_end(chars="\n"))
+      return
+    }
+    Failed(err) => {
+      println(err.to_string())
+      @env.exit(2)
+    }
+  }
+  let profile = matches.values["profile"][0]
+  guard profile == "smoke" || profile == "full" else {
+    println("error: --profile must be 'smoke' or 'full', got: " + profile)
+    @env.exit(2)
+  }
+  let soak_seconds = @string.parse_int(matches.values["soak-seconds"][0]) catch {
+    _ => {
+      println("error: --soak-seconds must be an integer")
+      @env.exit(2)
+    }
+  }
+  let timeout_secs = @string.parse_int(matches.values["timeout"][0]) catch {
+    _ => {
+      println("error: --timeout must be an integer")
+      @env.exit(2)
+    }
+  }
+  let skip_build = matches.flags.get("skip-build").unwrap_or(false)
+  let output_path = matches.values["output"][0]
+  guard @async.platform is (MacOS | Linux) else {
+    println("error: RSS collection supports only macOS/Linux")
+    @env.exit(2)
+  }
+  guard @fs.exists("/usr/bin/time") else {
+    println("error: RSS collection requires /usr/bin/time")
+    @env.exit(2)
+  }
+  guard timeout_secs > 0 && soak_seconds >= 0 else {
+    println("error: timeout must be positive and soak duration nonnegative")
+    @env.exit(2)
+  }
+  if !skip_build {
+    @process.run(
+      "moon",
+      ["build", "--release", "--target", "native", "cmd/stress"],
+      cwd=root,
+      accepted_exit_code=code => code == 0,
+    )
+    |> ignore
+  }
+  let binary = root + "/_build/native/release/build/cmd/stress/stress.exe"
+  let sources = collect_mbt_files(root, [
+    "internal/stress", ".", "catalog", "cmd/stress",
+  ])
+  let source_sha256 : Map[String, Json] = Map([])
+  for rel in sources {
+    source_sha256[rel] = Json::string(sha256_file(root + "/" + rel))
+  }
+  let runner_sha = sha256_file(root + "/stress/run.mbtx")
+  let platform_str = command_output("uname", ["-srm"], root)
+  let compiler = command_output("moon", ["version", "--all"], root)
+  let source_commit = command_output("git", ["rev-parse", "HEAD"], root)
+  let source_dirty = !command_output("git", ["status", "--porcelain"], root).is_empty()
+  let timestamp_utc = utc_timestamp(@env.now())
+  let output_parent = @path.Path(output_path).dirname().to_string()
+  if !output_parent.is_empty() {
+    @fs.mkdir(output_parent, recursive=true, allow_existing=true)
+  }
+  let cases_json : Array[Json] = []
+  let save = async fn(status : String, elapsed : Double) {
+    let report : Json = {
+      "schema": 1,
+      "timestamp_utc": timestamp_utc,
+      "platform": platform_str,
+      "compiler": compiler,
+      "source_commit": source_commit,
+      "source_dirty": source_dirty,
+      "source_sha256": Json::object(source_sha256),
+      "runner_sha256": runner_sha,
+      "profile": profile,
+      "requested_soak_seconds": soak_seconds,
+      "timeout_seconds": timeout_secs,
+      "status": status,
+      "elapsed_seconds": elapsed,
+      "cases": Json::array(cases_json),
+    }
+    @fs.write_text(output_path, report.stringify(indent=2) + "\n")
+  }
+  let work = build_cases(profile)
+  let started_ms = @async.now()
+  let soak_ms = soak_seconds.to_int64() * 1000L
+  let mut index = 0
+  while index < work.length() || @async.now() - started_ms < soak_ms {
+    let (mode, seed, steps) = if index < work.length() {
+      work[index]
+    } else {
+      let offset = index - work.length()
+      let m = match offset % 3 {
+        0 => "engine"
+        1 => "nominal"
+        _ => "collections"
+      }
+      let s = (0x9E3779B9L * (offset + 1).to_int64()) & 0xFFFFFFFFL
+      let st = match m {
+        "engine" => 100000
+        "nominal" => 50000
+        _ => 10000
+      }
+      (m, s, st)
+    }
+    let (passed, wall_s, peak_rss, sample) = measure(
+      root, binary, mode, seed, steps, timeout_secs,
+    )
+    cases_json.push(sample)
+    let elapsed = (@async.now() - started_ms).to_double() / 1000.0
+    if !passed {
+      save("failed", elapsed)
+      println(sample.stringify(indent=2))
+      @env.exit(1)
+    }
+    save("running", elapsed)
+    let mib = format_fixed(peak_rss.to_double() / 1048576.0, 2)
+    println(
+      "PASS " +
+      mode +
+      " seed=" +
+      seed.to_string() +
+      " count=" +
+      steps.to_string() +
+      " " +
+      format_fixed(wall_s, 2) +
+      "s RSS=" +
+      mib +
+      "MiB",
+    )
+    index += 1
+  }
+  let total_elapsed = (@async.now() - started_ms).to_double() / 1000.0
+  save("passed", total_elapsed)
+  println(
+    "PASS " +
+    cases_json.length().to_string() +
+    " cases in " +
+    format_fixed(total_elapsed, 1) +
+    "s; " +
+    output_path,
+  )
+}

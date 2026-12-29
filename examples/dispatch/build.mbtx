@@ -1,0 +1,66 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/path",
+}
+----
+
+///|
+/// Build a portable, self-contained dispatch demo with the real MoonBit engine.
+async fn find_repo_root() -> String {
+  let mut dir = @path.Path(@fs.realpath("."))
+  while true {
+    if @fs.exists(dir.join(@path.Path("moon.mod")).to_string()) &&
+      @fs.exists(
+        dir.join(@path.Path("examples/dispatch/web/index.html")).to_string(),
+      ) {
+      return dir.to_string()
+    }
+    let parent = dir.dirname()
+    if parent == dir {
+      fail("Could not locate repository root containing moon.mod")
+    }
+    dir = parent
+  }
+  ""
+}
+
+///|
+fn main {
+  let root = find_repo_root()
+  let here = root + "/examples/dispatch"
+  @process.run(
+    "moon",
+    ["build", "--release", "--target", "js", "examples/dispatch/bridge"],
+    cwd=root,
+    accepted_exit_code=code => code == 0,
+  )
+  |> ignore
+  let engine = @fs.read_binary(
+    root + "/_build/js/release/build/examples/dispatch/bridge/bridge.js",
+  )
+  let module_url = "data:text/javascript;base64," + @base64.encode(engine)
+  let app = @fs.read_text(here + "/web/app.js").replace_all(
+    old="'./engine.js'",
+    new="'" + module_url + "'",
+  )
+  let style = @fs.read_text(here + "/web/style.css")
+  let html = @fs.read_text(here + "/web/index.html")
+    .replace(
+      old="<link rel=\"stylesheet\" href=\"style.css\">",
+      new="<style>\n" + style + "\n</style>",
+    )
+    .replace(
+      old="<script type=\"module\" src=\"app.js\"></script>",
+      new="<script type=\"module\">\n" +
+        app.replace_all(old="</script", new="<\\/script") +
+        "\n</script>",
+    )
+  let destination_dir = root + "/_build/dispatch"
+  @fs.mkdir(destination_dir, recursive=true, allow_existing=true)
+  let destination = destination_dir + "/index.html"
+  @fs.write_text(destination, html)
+  println(destination)
+}

@@ -10,14 +10,14 @@ measurement machine. The raw JSON preserves every measured sample.
 
 ## Reproduce
 
-Requirements: MoonBit, Rust/Cargo, Python 3.9+, and macOS or Linux. From the
+Requirements: MoonBit, Rust/Cargo, and macOS or Linux. From the
 repository root, prepare the ignored reference checkout if it is absent:
 
 ```sh
 git clone https://github.com/Adapton/adapton.rust.git .repos/adapton
 git -C .repos/adapton checkout ea903dd961bee3568c483a18a72983d9f4ef5ed2
-python3 bench/compare/run.py --quick --repeats 1 --warmups 0
-python3 bench/compare/run.py --output bench/compare/results/local.json
+moon run bench/compare/run.mbtx -- --quick --repeats 1 --warmups 0
+moon run bench/compare/run.mbtx -- --output bench/compare/results/local.json
 ```
 
 The runner verifies the reference commit and rejects tracked modifications. Cargo
@@ -61,7 +61,7 @@ The harness preserves each implementation's behavior and compares element values
 ## Correctness and measurement
 
 Before benchmarking, both binaries emit every result of small 64-element traces
-and the runner compares those exact outputs to an independent Python array oracle.
+and the runner compares those exact outputs to an independent array oracle.
 Every measured process also has its checksum checked against that oracle. The
 oracle runs outside the timed process. Checksums incorporate output length,
 element positions, and values. They prevent dead-code elimination and detect
@@ -74,7 +74,7 @@ subsequent demands, output checksumming, and engine teardown. These are total
 workload times, not isolated update latencies. Tiny no-edit cases are intended for
 memory scaling, not reliable speed comparisons.
 
-`os.wait4` obtains **each child's peak resident set size**, normalized to bytes
+`/usr/bin/time` obtains **each child's peak resident set size**, normalized to bytes
 (macOS reports bytes, Linux reports KiB). This is whole-process peak RSS, including
 runtime, allocator, and temporary data; it is not retained graph size or an
 allocation count. The parent process and compiler are not the measured processes.

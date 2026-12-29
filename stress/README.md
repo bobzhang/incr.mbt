@@ -7,8 +7,8 @@ naive mode.
 
 ```sh
 moon test internal/stress --target native
-python3 stress/run.py --profile smoke
-python3 stress/run.py --profile full --soak-seconds 300
+moon run stress/run.mbtx -- --profile smoke
+moon run stress/run.mbtx -- --profile full --soak-seconds 300
 # Replay any recorded case (seed and step count are decimal):
 moon run --release --target native cmd/stress -- collections 771 10000
 ```

@@ -108,7 +108,7 @@ panic recovery, or portable maximum depth. Application-specific sustained-load
 and memory budgets still need validation.
 
 ```sh
-python3 stress/run.py --profile full --soak-seconds 300
+moon run stress/run.mbtx -- --profile full --soak-seconds 300
 moon run --release --target native cmd/stress -- collections 771 10000
 ```
 

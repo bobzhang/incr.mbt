@@ -1,0 +1,77 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/diff",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+/// Verify the committed pkg.generated.mbti files against a fresh `moon info`.
+///
+/// Those files are generated artifacts, and compilers do not agree on how to
+/// spell the same types: some emit Int/UInt, newer ones emit Int32/UInt32.
+/// Compare with that spelling normalized on both sides, so that whichever
+/// toolchain runs this check agrees with the committed files, and a real
+/// interface change -- a declaration added, removed, or changed -- still fails.
+fn normalize(content : String) -> String {
+  content
+  .replace_all(old="UInt32", new="UInt")
+  .replace_all(old="Int32", new="Int")
+}
+
+///|
+fn split_lines(content : String) -> Array[String] {
+  let lines : Array[String] = []
+  for part in content.split("\n") {
+    let line = if part.has_suffix("\r") {
+      part.trim_end(chars="\r").to_owned()
+    } else {
+      part.to_owned()
+    }
+    lines.push(line)
+  }
+  lines
+}
+
+///|
+fn main {
+  @process.run("moon", ["info"], accepted_exit_code=code => code == 0) |> ignore
+  let changed = @process.run("git", ["diff", "--name-only"], stdout=Collect, accepted_exit_code=code => {
+    code == 0
+  })
+  let mut status = 0
+  for raw in changed.stdout_text().split("\n") {
+    let file = raw.trim().to_owned()
+    if file.is_empty() || !file.has_suffix(".mbti") {
+      continue
+    }
+    let committed = @process.run(
+      "git",
+      ["show", "HEAD:" + file],
+      stdout=Collect,
+      accepted_exit_code=code => code == 0,
+    ).stdout_text()
+    let current = @fs.read_text(file)
+    let old_norm = normalize(committed)
+    let new_norm = normalize(current)
+    if old_norm != new_norm {
+      println("--- a/" + file)
+      println("+++ b/" + file)
+      let diff = @diff.Diff(
+        old=split_lines(old_norm),
+        new=split_lines(new_norm),
+      )
+      for hunk in diff.group(context=3) {
+        println(hunk.header())
+        println(hunk.render(show=line => line).trim_end(chars="\n"))
+      }
+      println("::error file=" + file + "::generated interface changed")
+      status = 1
+    }
+  }
+  if status != 0 {
+    @env.exit(status)
+  }
+}
