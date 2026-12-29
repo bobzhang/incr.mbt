@@ -107,7 +107,8 @@ test "interned values and namespaces" {
 }
 
 ///|
-test "panic conflicting name invalidates an active observer" {
+#panic
+test "conflicting name invalidates an active observer" {
   let e = @incr.Engine()
   let cells = @incr.Cells(e)
   let name = @incr.name_unit()

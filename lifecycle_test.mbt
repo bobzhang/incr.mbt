@@ -18,7 +18,8 @@ test "dispose clears graph and is idempotent" {
 }
 
 ///|
-test "panic force after disposal" {
+#panic
+test "force after disposal" {
   let e = @incr.Engine()
   let x = e.cell(42)
   e.dispose()
@@ -26,7 +27,8 @@ test "panic force after disposal" {
 }
 
 ///|
-test "panic memo allocation after disposal" {
+#panic
+test "memo allocation after disposal" {
   let e = @incr.Engine()
   let memo = @incr.Memo(e, (x : Int32) => x)
   e.dispose()
