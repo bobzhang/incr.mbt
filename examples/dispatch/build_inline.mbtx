@@ -1,0 +1,89 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/path",
+}
+----
+
+///|
+/// Embed the compiled engine directly in a conversation visualization fragment.
+async fn find_repo_root() -> String {
+  let mut dir = @path.Path(@fs.realpath("."))
+  while true {
+    if @fs.exists(dir.join(@path.Path("moon.mod")).to_string()) &&
+      @fs.exists(
+        dir.join(@path.Path("examples/dispatch/web/inline.html")).to_string(),
+      ) {
+      return dir.to_string()
+    }
+    let parent = dir.dirname()
+    if parent == dir {
+      fail("Could not locate repository root containing moon.mod")
+    }
+    dir = parent
+  }
+  ""
+}
+
+///|
+fn is_word(s : StringView) -> Bool {
+  if s.is_empty() {
+    return false
+  }
+  for c in s {
+    let ok = (c >= 'a' && c <= 'z') ||
+      (c >= 'A' && c <= 'Z') ||
+      (c >= '0' && c <= '9') ||
+      c == '_'
+    if !ok {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Rewrite trailing `export { <f1> as reset, <f2> as update }` into plain consts.
+fn inline_exports(engine : String) -> String raise {
+  let trimmed = engine.trim_end(chars=" \t\r\n").to_owned()
+  guard trimmed.rev_split_once("export { ") is Some((prefix, rest)) else {
+    fail("Unexpected MoonBit export shape; inspect the generated bridge")
+  }
+  guard rest.strip_suffix(" as update }") is Some(body) else {
+    fail("Unexpected MoonBit export shape; inspect the generated bridge")
+  }
+  guard body.split_once(" as reset, ") is Some((reset_id, update_id)) &&
+    is_word(reset_id) &&
+    is_word(update_id) else {
+    fail("Unexpected MoonBit export shape; inspect the generated bridge")
+  }
+  // Ordinary script closure: no module loads, network, eval, or simulated engine.
+  prefix.to_owned() +
+  "const reset = " +
+  reset_id.to_owned() +
+  ";\nconst update = " +
+  update_id.to_owned() +
+  ";\n"
+}
+
+///|
+fn main {
+  let root = find_repo_root()
+  let here = root + "/examples/dispatch"
+  @process.run("moon", ["run", "examples/dispatch/build.mbtx"], cwd=root, accepted_exit_code=code => {
+    code == 0
+  })
+  |> ignore
+  let raw_engine = @fs.read_text(
+    root + "/_build/js/release/build/examples/dispatch/bridge/bridge.js",
+  )
+  let engine = inline_exports(raw_engine)
+  let fragment = @fs.read_text(here + "/web/inline.html").replace(
+    old="/* COMPILED_ENGINE */",
+    new=engine.replace_all(old="</script", new="<\\/script"),
+  )
+  let destination = root + "/_build/dispatch/inline.html"
+  @fs.write_text(destination, fragment)
+  println(destination)
+}

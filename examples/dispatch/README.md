@@ -7,10 +7,10 @@ that can close. Change an input and see exactly which cached calculations rerun.
 
 ## Open it
 
-From the repository root, with MoonBit and Python 3 installed:
+From the repository root, with MoonBit installed:
 
 ```sh
-python3 examples/dispatch/build.py
+moon run examples/dispatch/build.mbtx
 open _build/dispatch/index.html  # macOS; otherwise open this file in your browser
 ```
 
@@ -27,7 +27,7 @@ Open `http://127.0.0.1:8765`, then press **Play the 5-step story**.
 
 ## Compact presentation
 
-`python3 examples/dispatch/build_inline.py` also produces
+`moon run examples/dispatch/build_inline.mbtx` also produces
 `_build/dispatch/inline.html`, a theme-aware conversation fragment with Previous
 and Next controls for the same six scenes. It embeds the compiled engine directly,
 uses no external module requests, and restores the chosen scene when the host
@@ -86,7 +86,7 @@ service-area dispatch/pricing, not a global vehicle-routing optimizer.
 
 ```sh
 moon test examples/dispatch/model --target all
-python3 examples/dispatch/build.py
+moon run examples/dispatch/build.mbtx
 node examples/dispatch/check.mjs
 ```
 

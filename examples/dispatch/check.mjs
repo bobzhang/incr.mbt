@@ -1,4 +1,4 @@
-// Run after: python3 examples/dispatch/build.py
+// Run after: moon run examples/dispatch/build.mbtx
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 

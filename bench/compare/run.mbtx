@@ -1,0 +1,870 @@
+----
+import {
+  "moonbitlang/core/argparse",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/crypto/sha256",
+  "moonbitlang/core/encoding/hex",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/path",
+  "moonbitlang/core/string",
+}
+----
+
+///|
+/// Build, validate, and compare native MoonBit and pinned Rust Adapton workloads.
+let reference_commit = "ea903dd961bee3568c483a18a72983d9f4ef5ed2"
+
+///|
+let modes : Array[String] = [
+  "sum", "sort_full", "sort_prefix", "map_full", "map_prefix", "filter_full", "sequence",
+]
+
+///|
+let all_modes : Array[String] = [
+  "sum", "sort_full", "sort_prefix", "map_full", "map_prefix", "filter_full", "sequence",
+  "lifecycle",
+]
+
+///|
+let languages : Array[String] = ["moonbit", "rust"]
+
+///|
+async fn find_repo_root() -> String {
+  let mut dir = @path.Path(@fs.realpath("."))
+  while true {
+    if @fs.exists(dir.join(@path.Path("moon.mod")).to_string()) &&
+      @fs.exists(dir.join(@path.Path("bench/collections/main.mbt")).to_string()) {
+      return dir.to_string()
+    }
+    let parent = dir.dirname()
+    if parent == dir {
+      fail("Could not locate repository root containing moon.mod")
+    }
+    dir = parent
+  }
+  ""
+}
+
+///|
+async fn command_output(
+  cmd : String,
+  args : Array[String],
+  cwd : String,
+) -> String {
+  let result = @process.run(cmd, args, cwd~, stdout=Collect, accepted_exit_code=code => {
+    code == 0
+  })
+  result.stdout_text().trim().to_owned()
+}
+
+///|
+fn json_int64(n : Int64) -> Json {
+  Json::number(n.to_double(), repr=n.to_string())
+}
+
+///|
+fn pad2(n : Int64) -> String {
+  if n < 10L {
+    "0" + n.to_string()
+  } else {
+    n.to_string()
+  }
+}
+
+///|
+fn pad4(n : Int64) -> String {
+  let s = n.to_string()
+  match s.length() {
+    1 => "000" + s
+    2 => "00" + s
+    3 => "0" + s
+    _ => s
+  }
+}
+
+///|
+fn utc_timestamp(now_ms : UInt64) -> String {
+  let secs = (now_ms / 1000UL).reinterpret_as_int64()
+  let mut days = secs / 86400L
+  let mut rem = secs % 86400L
+  if rem < 0L {
+    rem += 86400L
+    days -= 1L
+  }
+  let hour = rem / 3600L
+  let minute = rem % 3600L / 60L
+  let second = rem % 60L
+  let z = days + 719468L
+  let era = (if z >= 0L { z } else { z - 146096L }) / 146097L
+  let doe = z - era * 146097L
+  let yoe = (doe - doe / 1460L + doe / 36524L - doe / 146096L) / 365L
+  let mut y = yoe + era * 400L
+  let doy = doe - (365L * yoe + yoe / 4L - yoe / 100L)
+  let mp = (5L * doy + 2L) / 153L
+  let d = doy - (153L * mp + 2L) / 5L + 1L
+  let m = mp + (if mp < 10L { 3L } else { -9L })
+  if m <= 2L {
+    y += 1L
+  }
+  pad4(y) +
+  "-" +
+  pad2(m) +
+  "-" +
+  pad2(d) +
+  "T" +
+  pad2(hour) +
+  ":" +
+  pad2(minute) +
+  ":" +
+  pad2(second) +
+  "Z"
+}
+
+///|
+fn format_fixed(value : Double, decimals : Int32) -> String {
+  let sign = if value < 0.0 { "-" } else { "" }
+  let abs_val = if value < 0.0 { -value } else { value }
+  let mut scale = 1L
+  for _ in 0..<decimals {
+    scale *= 10L
+  }
+  let scaled = (abs_val * scale.to_double() + 0.5).to_int64()
+  let whole = scaled / scale
+  if decimals <= 0 {
+    return sign + whole.to_string()
+  }
+  let frac = (scaled % scale).to_string()
+  let zeros = StringBuilder()
+  for _ in 0..<(decimals - frac.length()) {
+    zeros.write_char('0')
+  }
+  sign + whole.to_string() + "." + zeros.to_string() + frac
+}
+
+///|
+fn pad_right(s : String, width : Int32) -> String {
+  if s.length() >= width {
+    return s
+  }
+  let sb = StringBuilder()
+  sb.write_string(s)
+  for _ in 0..<(width - s.length()) {
+    sb.write_char(' ')
+  }
+  sb.to_string()
+}
+
+///|
+fn pad_left(s : String, width : Int32) -> String {
+  if s.length() >= width {
+    return s
+  }
+  let sb = StringBuilder()
+  for _ in 0..<(width - s.length()) {
+    sb.write_char(' ')
+  }
+  sb.write_string(s)
+  sb.to_string()
+}
+
+///|
+fn initial_val(i : Int32) -> Int32 {
+  (i * 37 + 11) % 10007
+}
+
+///|
+fn edit_idx(step : Int32, n : Int32) -> Int32 {
+  (step * 97 + 13) % n
+}
+
+///|
+fn edit_val(step : Int32) -> Int32 {
+  (step * 53 + 7) % 10007
+}
+
+///|
+fn step_digest(xs : Array[Int32]) -> Int64 {
+  let mut total = xs.length().to_int64() * 1000000000L
+  for i, x in xs {
+    total += (i + 1).to_int64() * x.to_int64()
+  }
+  total
+}
+
+///|
+fn join_ints(xs : Array[Int32]) -> String {
+  let sb = StringBuilder()
+  for i, x in xs {
+    if i > 0 {
+      sb.write_char(',')
+    }
+    sb.write_string(x.to_string())
+  }
+  sb.to_string()
+}
+
+///|
+/// Independent plain-array oracle computing checksum and optional exact lines.
+fn compute_oracle(
+  mode : String,
+  n : Int32,
+  edits : Int32,
+  collect_lines : Bool,
+) -> (Int64, Array[String]) raise {
+  let values = Array::makei(n, i => initial_val(i))
+  let lines : Array[String] = []
+  let mut checksum = 0L
+  let mut base_sum = 0
+  for v in values {
+    base_sum += v
+  }
+  if mode == "lifecycle" {
+    let out = [base_sum]
+    let d = step_digest(out)
+    let line = if collect_lines { join_ints(out) } else { "" }
+    for _ in 0..<edits {
+      checksum += d
+      if collect_lines {
+        lines.push(line)
+      }
+    }
+    return (checksum, lines)
+  }
+  let mut inserted = 0
+  let prefix_mode = mode.has_suffix("_prefix")
+  for step in -1..<edits {
+    if step >= 0 {
+      if mode == "sequence" {
+        inserted = if step % 2 == 0 { edit_val(step) } else { 0 }
+      } else {
+        let at = edit_idx(step, n)
+        let nv = edit_val(step)
+        base_sum += nv - values[at]
+        values[at] = nv
+      }
+    }
+    let out : Array[Int32] = if mode == "sum" || mode == "sequence" {
+      [base_sum + inserted]
+    } else if mode.has_prefix("sort_") {
+      let copy = values.copy()
+      copy.sort()
+      if prefix_mode && copy.length() > 32 {
+        copy[:32].to_owned()
+      } else {
+        copy
+      }
+    } else if mode.has_prefix("map_") {
+      let limit = if prefix_mode && n > 32 { 32 } else { n }
+      Array::makei(limit, i => values[i] * 3 + 1)
+    } else if mode == "filter_full" {
+      let filtered : Array[Int32] = []
+      for x in values {
+        if x % 3 == 0 {
+          filtered.push(x)
+        }
+      }
+      filtered
+    } else {
+      fail("unknown mode: " + mode)
+    }
+    checksum += step_digest(out)
+    if collect_lines {
+      lines.push(join_ints(out))
+    }
+  }
+  (checksum, lines)
+}
+
+///|
+fn split_whitespace(s : StringView) -> Array[String] {
+  let tokens : Array[String] = []
+  let current = StringBuilder()
+  for c in s {
+    if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+      let tok = current.to_string()
+      if !tok.is_empty() {
+        tokens.push(tok)
+        current.reset()
+      }
+    } else {
+      current.write_char(c)
+    }
+  }
+  let last = current.to_string()
+  if !last.is_empty() {
+    tokens.push(last)
+  }
+  tokens
+}
+
+///|
+fn parse_rusage(text : String) -> (Double, Double, Int64) {
+  let mut user = 0.0
+  let mut sys = 0.0
+  let mut peak_rss = 0L
+  match @async.platform {
+    MacOS =>
+      for raw in text.split("\n") {
+        let line = raw.trim()
+        if line.is_empty() {
+          continue
+        }
+        let tokens = split_whitespace(line)
+        if tokens.length() >= 2 && tokens[0] == "user" {
+          user = @string.parse_double(tokens[1]) catch { _ => user }
+        } else if tokens.length() >= 2 && tokens[0] == "sys" {
+          sys = @string.parse_double(tokens[1]) catch { _ => sys }
+        } else if line.has_suffix("maximum resident set size") &&
+          tokens.length() >= 1 {
+          peak_rss = @string.parse_int64(tokens[0]) catch { _ => peak_rss }
+        }
+      }
+    Linux => {
+      let mut last_non_empty = ""
+      for raw in text.split("\n") {
+        let line = raw.trim().to_owned()
+        if !line.is_empty() {
+          last_non_empty = line
+        }
+      }
+      let tokens = split_whitespace(last_non_empty)
+      if tokens.length() >= 3 {
+        user = @string.parse_double(tokens[0]) catch { _ => 0.0 }
+        sys = @string.parse_double(tokens[1]) catch { _ => 0.0 }
+        let kib = @string.parse_int64(tokens[2]) catch { _ => 0L }
+        peak_rss = kib * 1024L
+      }
+    }
+    _ => ()
+  }
+  (user, sys, peak_rss)
+}
+
+///|
+priv struct Sample {
+  wall_seconds : Double
+  user_seconds : Double
+  system_seconds : Double
+  peak_rss_bytes : Int64
+}
+
+///|
+fn Sample::to_json(self : Sample) -> Json {
+  {
+    "wall_seconds": self.wall_seconds,
+    "user_seconds": self.user_seconds,
+    "system_seconds": self.system_seconds,
+    "peak_rss_bytes": json_int64(self.peak_rss_bytes),
+  }
+}
+
+///|
+fn binary_path(root : String, language : String) -> String {
+  if language == "moonbit" {
+    root + "/_build/native/release/build/bench/collections/collections.exe"
+  } else {
+    root + "/bench/compare/rust/target/release/adapton-collections-bench"
+  }
+}
+
+///|
+async fn run_child(
+  root : String,
+  language : String,
+  mode : String,
+  n : Int32,
+  edits : Int32,
+  verify : Bool,
+) -> (Sample, String) {
+  let tmp = @fs.tmpdir(prefix="incr-bench-")
+  defer @fs.remove(tmp, recursive=true)
+  let rusage_path = tmp + "/rusage.txt"
+  let bin = binary_path(root, language)
+  let time_args : Array[String] = match @async.platform {
+    MacOS =>
+      [
+        "-l",
+        "-p",
+        "-o",
+        rusage_path,
+        bin,
+        mode,
+        n.to_string(),
+        edits.to_string(),
+      ]
+    Linux =>
+      [
+        "-o",
+        rusage_path,
+        "-f",
+        "%U %S %M",
+        bin,
+        mode,
+        n.to_string(),
+        edits.to_string(),
+      ]
+    _ => fail("RSS units are supported only on macOS and Linux")
+  }
+  if verify {
+    time_args.push("verify")
+  }
+  let clean_env : Map[String, String] = Map([])
+  for k, v in @env.get_env_vars() {
+    if !k.has_prefix("ADAPTON") {
+      clean_env[k] = v
+    }
+  }
+  let start_ms = @async.now()
+  let result = @process.run(
+    "/usr/bin/time",
+    time_args,
+    extra_env=clean_env,
+    inherit_env=false,
+    stdout=Collect,
+    stderr=Collect,
+  )
+  let elapsed = (@async.now() - start_ms).to_double() / 1000.0
+  let stdout = result.stdout_text()
+  let stderr = result.stderr_text()
+  if result.exit_code != 0 {
+    fail(bin + " exited " + result.exit_code.to_string() + ":\n" + stderr)
+  }
+  let rusage_text = if @fs.exists(rusage_path) {
+    @fs.read_text(rusage_path)
+  } else {
+    ""
+  }
+  let (user_s, sys_s, peak_rss) = parse_rusage(rusage_text)
+  (
+    {
+      wall_seconds: elapsed,
+      user_seconds: user_s,
+      system_seconds: sys_s,
+      peak_rss_bytes: peak_rss,
+    },
+    stdout,
+  )
+}
+
+///|
+fn split_lines_no_trailing(text : String) -> Array[String] {
+  let trimmed = if text.has_suffix("\n") {
+    text[:text.length() - 1].to_owned()
+  } else {
+    text
+  }
+  if trimmed.is_empty() {
+    return []
+  }
+  let lines : Array[String] = []
+  for part in trimmed.split("\n") {
+    lines.push(part.trim_end(chars="\r").to_owned())
+  }
+  lines
+}
+
+///|
+async fn validate(
+  root : String,
+  language : String,
+  mode : String,
+  n : Int32,
+  edits : Int32,
+  verify~ : Bool = false,
+  expected_checksum? : Int64,
+) -> Sample {
+  let (metrics, output) = run_child(root, language, mode, n, edits, verify)
+  let (checksum, exact_lines) = match expected_checksum {
+    Some(c) if !verify => (c, [])
+    _ => compute_oracle(mode, n, edits, verify)
+  }
+  let lines = split_lines_no_trailing(output)
+  let want = "checksum=" + checksum.to_string()
+  guard !lines.is_empty() && lines[lines.length() - 1] == want else {
+    let tail = if output.length() > 200 {
+      output[output.length() - 200:].to_owned()
+    } else {
+      output
+    }
+    fail(
+      "checksum mismatch for " +
+      language +
+      " " +
+      mode +
+      " n=" +
+      n.to_string() +
+      " edits=" +
+      edits.to_string() +
+      ": expected " +
+      want +
+      ", tail=" +
+      tail,
+    )
+  }
+  if verify {
+    let actual_count = lines.length() - 1
+    guard actual_count == exact_lines.length() else {
+      fail(
+        "exact output line count mismatch for " +
+        language +
+        " " +
+        mode +
+        ": got " +
+        actual_count.to_string() +
+        ", expected " +
+        exact_lines.length().to_string(),
+      )
+    }
+    for i in 0..<actual_count {
+      guard lines[i] == exact_lines[i] else {
+        fail(
+          "exact output mismatch for " +
+          language +
+          " " +
+          mode +
+          " at line " +
+          i.to_string(),
+        )
+      }
+    }
+  }
+  metrics
+}
+
+///|
+async fn sha256_file(path : String) -> String {
+  @hex.encode(@sha256.sum256(@fs.read_binary(path)))
+}
+
+///|
+async fn source_hashes(root : String) -> Map[String, Json] {
+  let rels : Array[String] = [
+    "bench/compare/run.mbtx", "bench/collections/moon.pkg", "bench/compare/rust/Cargo.toml",
+  ]
+  for entry in @fs.readdir(root + "/bench/collections", sort=true) {
+    if entry.has_suffix(".mbt") {
+      rels.push("bench/collections/" + entry)
+    }
+  }
+  for entry in @fs.readdir(root + "/bench/compare/rust/src", sort=true) {
+    if entry.has_suffix(".rs") {
+      rels.push("bench/compare/rust/src/" + entry)
+    }
+  }
+  for entry in @fs.readdir(root, sort=true) {
+    if entry.has_suffix(".mbt") {
+      rels.push(entry)
+    }
+  }
+  for entry in @fs.readdir(root + "/catalog", sort=true) {
+    if entry.has_suffix(".mbt") {
+      rels.push("catalog/" + entry)
+    }
+  }
+  rels.sort()
+  let hashes : Map[String, Json] = Map([])
+  for rel in rels {
+    hashes[rel] = Json::string(sha256_file(root + "/" + rel))
+  }
+  hashes
+}
+
+///|
+fn build_cases(quick : Bool) -> Array[(String, Int32, Int32)] {
+  let result : Array[(String, Int32, Int32)] = []
+  if quick {
+    for mode in modes {
+      result.push((mode, 64, 8))
+    }
+    result.push(("lifecycle", 64, 3))
+    return result
+  }
+  let counts : Map[String, Int32] = {
+    "sum": 10000,
+    "sort_full": 1000,
+    "sort_prefix": 5000,
+    "map_full": 5000,
+    "map_prefix": 50000,
+    "filter_full": 5000,
+    "sequence": 5000,
+  }
+  for n in [1024, 4096] {
+    for mode in modes {
+      result.push((mode, n, counts[mode]))
+    }
+  }
+  // Initial graph footprint, retention as edit count grows, and full teardown.
+  for n in [256, 1024, 4096] {
+    for mode in ["sum", "sort_full", "map_full"] {
+      result.push((mode, n, 0))
+    }
+  }
+  for edits in [100, 10000] {
+    result.push(("sort_full", 1024, edits))
+  }
+  for rounds in [1, 100, 1000] {
+    result.push(("lifecycle", 1024, rounds))
+  }
+  result
+}
+
+///|
+fn median_double(values : Array[Double]) -> Double {
+  let sorted = values.copy()
+  sorted.sort()
+  let n = sorted.length()
+  if n % 2 == 1 {
+    sorted[n / 2]
+  } else {
+    (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0
+  }
+}
+
+///|
+fn main {
+  let root = find_repo_root()
+  let default_output = root + "/_build/collection-benchmark.json"
+  let cmd = @argparse.Command(
+    "bench/compare/run.mbtx",
+    about="Build, validate, and compare native MoonBit and pinned Rust Adapton workloads.",
+    flags=[
+      @argparse.FlagArg(
+        "quick",
+        long="quick",
+        about="Small correctness/measurement smoke run",
+      ),
+      @argparse.FlagArg(
+        "skip-build",
+        long="skip-build",
+        about="Reuse existing native binaries without rebuilding",
+      ),
+    ],
+    options=[
+      @argparse.OptionArg(
+        "repeats",
+        long="repeats",
+        about="Number of measured samples per workload",
+        default_values=["5"],
+      ),
+      @argparse.OptionArg(
+        "warmups",
+        long="warmups",
+        about="Number of warmup runs before measuring",
+        default_values=["1"],
+      ),
+      @argparse.OptionArg(
+        "output",
+        long="output",
+        about="Output JSON report path",
+        default_values=[default_output],
+      ),
+      @argparse.OptionArg(
+        "mode",
+        long="mode",
+        about="Run only one workload (sum, sort_full, sort_prefix, map_full, map_prefix, filter_full, sequence, lifecycle)",
+      ),
+    ],
+  )
+  let matches = match cmd.parse_outcome(argv=@env.args()[1:]) {
+    Parsed(m) => m
+    Help(text) => {
+      println(text.trim_end(chars="\n"))
+      return
+    }
+    Version(text) => {
+      println(text.trim_end(chars="\n"))
+      return
+    }
+    Failed(err) => {
+      println(err.to_string())
+      @env.exit(2)
+    }
+  }
+  let quick = matches.flags.get("quick").unwrap_or(false)
+  let skip_build = matches.flags.get("skip-build").unwrap_or(false)
+  let repeats = @string.parse_int(matches.values["repeats"][0]) catch {
+    _ => {
+      println("error: --repeats must be an integer")
+      @env.exit(2)
+    }
+  }
+  let warmups = @string.parse_int(matches.values["warmups"][0]) catch {
+    _ => {
+      println("error: --warmups must be an integer")
+      @env.exit(2)
+    }
+  }
+  let output_path = matches.values["output"][0]
+  let mode_filter : String? = match matches.values.get("mode") {
+    Some(vals) if !vals.is_empty() => Some(vals[0])
+    _ => None
+  }
+  if mode_filter is Some(m) && !all_modes.contains(m) {
+    println("error: invalid --mode '" + m + "'")
+    @env.exit(2)
+  }
+  guard @async.platform is (MacOS | Linux) else {
+    println("error: RSS units are supported only on macOS and Linux")
+    @env.exit(2)
+  }
+  guard @fs.exists("/usr/bin/time") else {
+    println("error: RSS collection requires /usr/bin/time")
+    @env.exit(2)
+  }
+  guard repeats >= 1 && warmups >= 0 else {
+    println("error: repeats must be positive and warmups nonnegative")
+    @env.exit(2)
+  }
+  let reference = root + "/.repos/adapton"
+  let ref_head = command_output(
+    "git",
+    ["-C", reference, "rev-parse", "HEAD"],
+    root,
+  ) catch {
+    _ => {
+      println(
+        "error: Rust reference must be checked out at " + reference_commit,
+      )
+      @env.exit(2)
+    }
+  }
+  guard ref_head == reference_commit else {
+    println("error: Rust reference must be checked out at " + reference_commit)
+    @env.exit(2)
+  }
+  let ref_status = command_output(
+    "git",
+    ["-C", reference, "status", "--porcelain", "--untracked-files=no"],
+    root,
+  )
+  guard ref_status.is_empty() else {
+    println("error: Rust reference has tracked modifications")
+    @env.exit(2)
+  }
+  if !skip_build {
+    @process.run(
+      "moon",
+      ["build", "--release", "--target", "native", "bench/collections"],
+      cwd=root,
+      accepted_exit_code=code => code == 0,
+    )
+    |> ignore
+    @process.run(
+      "cargo",
+      [
+        "build", "--release", "--offline", "--locked", "--manifest-path", "bench/compare/rust/Cargo.toml",
+      ],
+      cwd=root,
+      accepted_exit_code=code => code == 0,
+    )
+    |> ignore
+  }
+  for mode in all_modes {
+    let edits = if mode == "lifecycle" { 3 } else { 20 }
+    for language in languages {
+      ignore(validate(root, language, mode, 64, edits, verify=true))
+    }
+  }
+  println("Exact small-workload outputs match the independent array oracle.")
+  let timestamp_utc = utc_timestamp(@env.now())
+  let platform_str = command_output("uname", ["-srm"], root)
+  let machine = command_output("uname", ["-m"], root)
+  let moonbit_ver = command_output("moon", ["version", "--all"], root)
+  let rustc_ver = command_output("rustc", ["--version"], root)
+  let source_commit = command_output("git", ["rev-parse", "HEAD"], root)
+  let source_dirty = !command_output("git", ["status", "--porcelain"], root).is_empty()
+  let hashes = source_hashes(root)
+  let output_parent = @path.Path(output_path).dirname().to_string()
+  if !output_parent.is_empty() {
+    @fs.mkdir(output_parent, recursive=true, allow_existing=true)
+  }
+  let cases_json : Array[Json] = []
+  for item in build_cases(quick) {
+    let (mode, n, edits) = item
+    if mode_filter is Some(only) && mode != only {
+      continue
+    }
+    let (expected_checksum, _) = compute_oracle(mode, n, edits, false)
+    let samples : Map[String, Array[Sample]] = { "moonbit": [], "rust": [] }
+    for rep in 0..<(warmups + repeats) {
+      let order = if rep % 2 == 0 {
+        ["moonbit", "rust"]
+      } else {
+        ["rust", "moonbit"]
+      }
+      for lang in order {
+        let sample = validate(root, lang, mode, n, edits, expected_checksum~)
+        if rep >= warmups {
+          samples[lang].push(sample)
+        }
+      }
+    }
+    let langs_json : Map[String, Json] = Map([])
+    let mut m_wall = 0.0
+    let mut m_rss = 0.0
+    let mut r_wall = 0.0
+    let mut r_rss = 0.0
+    for lang in languages {
+      let runs = samples[lang]
+      let med_wall = median_double(runs.map(s => s.wall_seconds))
+      let med_rss = median_double(runs.map(s => s.peak_rss_bytes.to_double()))
+      if lang == "moonbit" {
+        m_wall = med_wall
+        m_rss = med_rss
+      } else {
+        r_wall = med_wall
+        r_rss = med_rss
+      }
+      langs_json[lang] = {
+        "median_wall_seconds": med_wall,
+        "median_peak_rss_bytes": med_rss,
+        "samples": Json::array(runs.map(s => s.to_json())),
+      }
+    }
+    cases_json.push({
+      "workload": mode,
+      "size": n,
+      "edits_or_rounds": edits,
+      "checksum": json_int64(expected_checksum),
+      "languages": Json::object(langs_json),
+    })
+    let report : Json = {
+      "schema": 1,
+      "timestamp_utc": timestamp_utc,
+      "platform": platform_str,
+      "machine": machine,
+      "moonbit": moonbit_ver,
+      "rustc": rustc_ver,
+      "source_commit": source_commit,
+      "source_dirty": source_dirty,
+      "source_sha256": Json::object(hashes),
+      "reference_commit": reference_commit,
+      "repeats": repeats,
+      "warmups": warmups,
+      "method": "Release native; separate serial processes; alternating language order; wall includes setup, initial demand, edits, checksum, teardown; /usr/bin/time process peak RSS; compile excluded; ADAPTON* environment unset",
+      "correctness": "Exact outputs on size 64, 20 edits (3 lifecycle rounds); every measured process checksum checked against independent array oracle",
+      "cases": Json::array(cases_json),
+    }
+    @fs.write_text(output_path, report.stringify(indent=2) + "\n")
+    println(
+      pad_right(mode, 12) +
+      " n=" +
+      pad_left(n.to_string(), 5) +
+      " edits/rounds=" +
+      pad_left(edits.to_string(), 4) +
+      " | MoonBit " +
+      format_fixed(m_wall, 4) +
+      "s " +
+      format_fixed(m_rss / 1048576.0, 2) +
+      "MiB | Rust " +
+      format_fixed(r_wall, 4) +
+      "s " +
+      format_fixed(r_rss / 1048576.0, 2) +
+      "MiB",
+    )
+  }
+  println("Saved " + output_path)
+}
